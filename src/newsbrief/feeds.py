@@ -1,4 +1,5 @@
 from html.parser import HTMLParser
+from pathlib import Path
 from urllib.error import URLError
 from urllib.parse import urldefrag, urlparse
 from urllib.request import Request, urlopen
@@ -6,6 +7,13 @@ import re
 import xml.etree.ElementTree as ET
 
 from .models import Article
+from .storage import save_raw_feed
+
+
+DEFAULT_FEEDS = (
+    "https://www.yna.co.kr/rss/news.xml",
+    "https://www.yna.co.kr/rss/sports.xml",
+)
 
 
 class _TextExtractor(HTMLParser):
@@ -35,6 +43,19 @@ def _child_text(element: ET.Element, *names: str) -> str:
             if text:
                 return text
     return ""
+
+
+def _feed_source(xml_data: bytes, feed_url: str) -> str:
+    fallback = urlparse(feed_url).netloc or feed_url
+    try:
+        root = ET.fromstring(xml_data)
+    except ET.ParseError:
+        return fallback
+    channel = next(
+        (node for node in root.iter() if _local_name(node.tag) == "channel"),
+        root,
+    )
+    return _child_text(channel, "title") or fallback
 
 
 def _article_link(element: ET.Element) -> str:
@@ -95,26 +116,48 @@ def parse_feed(xml_data: bytes, feed_url: str) -> list[Article]:
 
 
 def fetch_feed(feed_url: str, timeout: float = 15) -> list[Article]:
-    request = Request(feed_url, headers={"User-Agent": "NewsBrief/0.1"})
     try:
+        return parse_feed(_download_feed(feed_url, timeout), feed_url)
+    except ET.ParseError as error:
+        raise ValueError(f"Unable to read RSS feed {feed_url}: {error}") from error
+
+
+def _download_feed(feed_url: str, timeout: float) -> bytes:
+    try:
+        request = Request(feed_url, headers={"User-Agent": "NewsBrief/0.1"})
         with urlopen(request, timeout=timeout) as response:
-            return parse_feed(response.read(), feed_url)
-    except (URLError, OSError, ET.ParseError) as error:
+            return response.read()
+    except (URLError, OSError, ValueError) as error:
         raise ValueError(f"Unable to read RSS feed {feed_url}: {error}") from error
 
 
 def collect_articles(
-    feed_urls: list[str], limit: int, timeout: float = 15
+    feed_urls: list[str],
+    limit: int,
+    timeout: float = 15,
+    raw_dir: str | Path = "raw",
 ) -> tuple[list[Article], list[str]]:
-    """Fetch feeds, de-duplicate entries, and return any per-feed errors."""
+    """Fetch and archive feeds, de-duplicate entries, and return per-feed errors."""
     articles: list[Article] = []
     failures: list[str] = []
     seen: set[str] = set()
     for feed_url in feed_urls:
         try:
-            feed_articles = fetch_feed(feed_url, timeout)
+            raw_data = _download_feed(feed_url, timeout)
         except ValueError as error:
             failures.append(str(error))
+            continue
+        save_raw_feed(
+            raw_dir,
+            feed_url=feed_url,
+            source_name=_feed_source(raw_data, feed_url),
+            raw_data=raw_data,
+            collection_method="HTTP GET",
+        )
+        try:
+            feed_articles = parse_feed(raw_data, feed_url)
+        except ET.ParseError as error:
+            failures.append(f"Unable to read RSS feed {feed_url}: {error}")
             continue
         for article in feed_articles:
             key = urldefrag(article.link)[0].rstrip("/") or article.title.casefold()

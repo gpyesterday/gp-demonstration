@@ -7,7 +7,7 @@ from io import StringIO
 from pathlib import Path
 
 from .analyzer import analyze_articles
-from .feeds import collect_articles
+from .feeds import DEFAULT_FEEDS, collect_articles
 from .models import Article
 from .report import render_report
 from .storage import clean_articles, filter_articles, load_articles, save_articles
@@ -74,9 +74,12 @@ def _build_parser() -> argparse.ArgumentParser:
 
     fetch_parser = subparsers.add_parser("fetch", help="fetch RSS/Atom articles into JSON")
     fetch_parser.add_argument(
-        "--feed", action="append", required=True, help="RSS or Atom feed URL (repeatable)"
+        "--feed",
+        action="append",
+        help="RSS or Atom feed URL (repeatable; defaults to Yonhap news and sports)",
     )
     fetch_parser.add_argument("--output", default="news-articles.json", help="article JSON path")
+    fetch_parser.add_argument("--raw-dir", default="raw", help="directory for raw feed records")
     fetch_parser.add_argument("--limit", type=_positive_int, default=20)
     fetch_parser.add_argument("--timeout", type=_positive_float, default=15)
 
@@ -113,11 +116,14 @@ def _build_parser() -> argparse.ArgumentParser:
     run_parser = subparsers.add_parser("run", help="fetch, analyze, and report in one step")
     run_parser.add_argument("--topic", required=True, help="your topic of interest")
     run_parser.add_argument(
-        "--feed", action="append", required=True, help="RSS or Atom feed URL (repeatable)"
+        "--feed",
+        action="append",
+        help="RSS or Atom feed URL (repeatable; defaults to Yonhap news and sports)",
     )
     run_parser.add_argument(
         "--output", default="news-report.md", help="report path (default: news-report.md)"
     )
+    run_parser.add_argument("--raw-dir", default="raw", help="directory for raw feed records")
     run_parser.add_argument("--limit", type=_positive_int, default=20)
     run_parser.add_argument("--model", default=os.getenv("OPENAI_MODEL"))
     run_parser.add_argument(
@@ -189,10 +195,13 @@ def _export_articles(
 
 def _run(args: argparse.Namespace) -> int:
     if args.command == "fetch":
-        articles, failures = collect_articles(args.feed, args.limit, args.timeout)
+        feed_urls = args.feed or list(DEFAULT_FEEDS)
+        articles, failures = collect_articles(
+            feed_urls, args.limit, args.timeout, raw_dir=args.raw_dir
+        )
         for failure in failures:
             print(f"Warning: {failure}", file=sys.stderr)
-        if failures and len(failures) == len(args.feed):
+        if failures and len(failures) == len(feed_urls):
             raise ValueError("All RSS feeds failed; check the feed URLs and try again.")
         if not articles:
             raise ValueError("No articles were collected from the supplied feeds.")
@@ -249,10 +258,13 @@ def _run(args: argparse.Namespace) -> int:
         return 0
 
     if args.command == "run":
-        articles, failures = collect_articles(args.feed, args.limit, args.timeout)
+        feed_urls = args.feed or list(DEFAULT_FEEDS)
+        articles, failures = collect_articles(
+            feed_urls, args.limit, args.timeout, raw_dir=args.raw_dir
+        )
         for failure in failures:
             print(f"Warning: {failure}", file=sys.stderr)
-        if failures and len(failures) == len(args.feed):
+        if failures and len(failures) == len(feed_urls):
             raise ValueError("All RSS feeds failed; check the feed URLs and try again.")
         if not articles:
             raise ValueError("No articles were collected from the supplied feeds.")

@@ -7,7 +7,7 @@ summarize and analyze it, then exports a Markdown briefing.
 
 - Python 3.10+
 - An OpenAI-compatible API key and model
-- One or more RSS/Atom feed URLs
+- The default Yonhap News and Sports RSS feeds, or custom RSS/Atom feed URLs
 
 ## Install
 
@@ -28,6 +28,8 @@ export OPENAI_BASE_URL="https://api.example.com/v1"
 ## CLI workflow
 
 ```sh
+newsbrief fetch
+# Or specify custom feed URLs:
 newsbrief fetch --feed "https://example.com/news/rss.xml" --feed "https://example.org/feed/"
 newsbrief clean --category Technology --date 2026-12-22
 newsbrief summarize --topic "AI policy"
@@ -42,7 +44,11 @@ write separate AI-generated text files; `report` combines an article file with
 an analysis file into a Markdown report. `export --format` supports `json`,
 `csv`, and `markdown`. `--category` and `--date YYYY-MM-DD` filter articles;
 `--limit` caps the number processed. Input/output paths and AI settings can be
-overridden on each command.
+overridden on each command. By default, `fetch` and `run` collect the Yonhap
+News and Sports feeds with a 15-second HTTP timeout. Each successful response
+is also archived under `raw/` with its collection timestamp, source, HTTP GET
+method, and original response bytes (base64 encoded). Use `--raw-dir` to change
+the raw archive directory; `--timeout` controls the feed request timeout.
 
 For a single-step fetch, analysis, and report workflow, use `newsbrief run`
 with `--topic`, one or more `--feed` options, and optional `--output`.

@@ -1,13 +1,15 @@
+import base64
 import csv
 import json
 import tempfile
 import unittest
 from pathlib import Path
+from urllib.error import URLError
 from unittest.mock import patch
 
 from newsbrief.analyzer import analyze_articles
 from newsbrief.cli import _build_parser, main
-from newsbrief.feeds import parse_feed
+from newsbrief.feeds import DEFAULT_FEEDS, collect_articles, fetch_feed, parse_feed
 from newsbrief.models import Article
 from newsbrief.report import render_report
 from newsbrief.storage import filter_articles, load_articles, save_articles
@@ -44,6 +46,46 @@ class ParseFeedTests(unittest.TestCase):
         articles = parse_feed(data, "https://example.test/rss")
 
         self.assertEqual(articles[0].source, "example.test")
+
+
+class FeedCollectionTests(unittest.TestCase):
+    @patch("newsbrief.feeds.urlopen")
+    def test_collection_archives_raw_response_and_metadata(self, urlopen_mock) -> None:
+        payload = b"""<rss><channel><title>Example News</title><item>
+          <title>Headline</title><link>https://example.test/story</link>
+        </item></channel></rss>"""
+        response = unittest.mock.MagicMock()
+        response.__enter__.return_value.read.return_value = payload
+        urlopen_mock.return_value = response
+        with tempfile.TemporaryDirectory() as directory:
+            articles, failures = collect_articles(
+                ["https://example.test/feed.xml"],
+                limit=10,
+                timeout=3.5,
+                raw_dir=directory,
+            )
+            records = list(Path(directory).glob("*.json"))
+            record = json.loads(records[0].read_text(encoding="utf-8"))
+
+        self.assertEqual(failures, [])
+        self.assertEqual(articles[0].title, "Headline")
+        self.assertEqual(urlopen_mock.call_args.kwargs["timeout"], 3.5)
+        self.assertEqual(
+            record["source"],
+            {
+                "name": "Example News",
+                "url": "https://example.test/feed.xml",
+            },
+        )
+        self.assertEqual(record["collection_method"], "HTTP GET")
+        self.assertEqual(base64.b64decode(record["raw_data_base64"]), payload)
+        self.assertTrue(record["collected_at"].endswith("+00:00"))
+
+    @patch("newsbrief.feeds.urlopen", side_effect=URLError("request timed out"))
+    def test_feed_request_errors_are_reported(self, urlopen_mock) -> None:
+        with self.assertRaisesRegex(ValueError, "Unable to read RSS feed"):
+            fetch_feed("https://example.test/feed.xml", timeout=2)
+        self.assertEqual(urlopen_mock.call_args.kwargs["timeout"], 2)
 
 
 class ReportTests(unittest.TestCase):
@@ -93,6 +135,19 @@ class AnalyzerTests(unittest.TestCase):
 
 
 class CliTests(unittest.TestCase):
+    def test_fetch_defaults_to_yonhap_feeds_and_raw_directory(self) -> None:
+        args = _build_parser().parse_args(["fetch"])
+
+        self.assertIsNone(args.feed)
+        self.assertEqual(
+            list(DEFAULT_FEEDS),
+            [
+                "https://www.yna.co.kr/rss/news.xml",
+                "https://www.yna.co.kr/rss/sports.xml",
+            ],
+        )
+        self.assertEqual(args.raw_dir, "raw")
+
     def test_parser_exposes_pipeline_subcommands(self) -> None:
         parser = _build_parser()
         for command in ("fetch", "clean", "summarize", "analyze", "report", "export"):

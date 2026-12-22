@@ -1,5 +1,7 @@
+import base64
+import hashlib
 import json
-from datetime import date, datetime
+from datetime import date, datetime, timezone
 from email.utils import parsedate_to_datetime
 from pathlib import Path
 from urllib.parse import urldefrag
@@ -63,6 +65,36 @@ def save_articles(path: str | Path, articles: list[Article]) -> None:
         + "\n",
         encoding="utf-8",
     )
+
+
+def save_raw_feed(
+    raw_dir: str | Path,
+    *,
+    feed_url: str,
+    source_name: str,
+    raw_data: bytes,
+    collection_method: str,
+) -> Path:
+    collected_at = datetime.now(timezone.utc)
+    timestamp = collected_at.strftime("%Y%m%dT%H%M%S.%fZ")
+    source_id = hashlib.sha256(feed_url.encode("utf-8")).hexdigest()[:12]
+    output = Path(raw_dir) / f"{timestamp}_{source_id}.json"
+    output.parent.mkdir(parents=True, exist_ok=True)
+    output.write_text(
+        json.dumps(
+            {
+                "collected_at": collected_at.isoformat(),
+                "source": {"name": source_name, "url": feed_url},
+                "collection_method": collection_method,
+                "raw_data_base64": base64.b64encode(raw_data).decode("ascii"),
+            },
+            ensure_ascii=False,
+            indent=2,
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    return output
 
 
 def clean_articles(articles: list[Article]) -> list[Article]:

@@ -44,3 +44,18 @@
 - `PYTHONPATH=src python3 -m unittest discover -s tests -v`: 8개 테스트 통과.
 - `PYTHONPATH=src python3 -m newsbrief.cli --help` 및 `export --help`: 서브커맨드와 옵션 확인.
 - `git diff --check`: 통과.
+
+### 요청
+- 연합뉴스 뉴스·스포츠 RSS를 수집하고 HTTP 타임아웃·오류 처리를 구현한다.
+- 수집 원문을 수집 시각, 소스, 수집 방법과 함께 raw 저장소에 보관한다.
+
+### 수행 내용
+- 기본 피드를 연합뉴스 뉴스 및 스포츠 RSS로 설정하고, 명령행에서 개별 피드 지정도 유지했다.
+- HTTP 응답 원문 바이트를 Base64로 보존하고 UTC 수집 시각, 피드명·URL, HTTP GET 방법을 JSON 레코드로 `raw/`에 저장한다.
+- 피드 요청 타임아웃과 수집 실패별 경고·전체 실패 처리를 연결하고 `--raw-dir` 옵션을 추가했다.
+- README에 기본 수집 방식과 raw 저장 형식을 기록했다.
+
+### 검증
+- `PYTHONPATH=src python3 -m unittest discover -s tests -v`: 11개 테스트 통과.
+- `PYTHONPATH=src python3 -m newsbrief.cli fetch --help`: `--raw-dir`, `--timeout` 확인.
+- `git diff --check`: 통과.
