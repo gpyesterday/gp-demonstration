@@ -17,3 +17,17 @@
 
 ### 검증
 - 문서 작성 외 코드 변경이 없어 테스트나 빌드는 실행하지 않았다.
+
+### 요청
+- RSS 뉴스 수집, AI 요약·분석, Markdown 리포트 출력을 연결하는 Python CLI를 만든다.
+
+### 수행 내용
+- 외부 라이브러리 없이 RSS/Atom 피드 파싱, 중복 제거, OpenAI 호환 Chat Completions 호출을 구현했다.
+- `newsbrief run` 명령, Markdown 리포트(출처별 ASCII 막대 차트와 기사 링크 포함), 사용법을 추가했다.
+- RSS 파싱, 분석 API 요청, 리포트 출력을 검증하는 단위 테스트를 추가했다.
+
+### 검증
+- `PYTHONPATH=src python3 -m unittest discover -s tests -v`: 단위 테스트 통과.
+- `PYTHONPATH=src python3 -m newsbrief.cli run --help`: CLI 도움말 확인.
+- 임시 경로에 패키지를 빌드·설치한 뒤 `newsbrief run --help` 실행 확인.
+- `git diff --check`: 통과.

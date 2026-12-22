@@ -1,0 +1,14 @@
+README.md
+pyproject.toml
+src/newsbrief/__init__.py
+src/newsbrief/analyzer.py
+src/newsbrief/cli.py
+src/newsbrief/feeds.py
+src/newsbrief/models.py
+src/newsbrief/report.py
+src/newsbrief.egg-info/PKG-INFO
+src/newsbrief.egg-info/SOURCES.txt
+src/newsbrief.egg-info/dependency_links.txt
+src/newsbrief.egg-info/entry_points.txt
+src/newsbrief.egg-info/top_level.txt
+tests/test_newsbrief.py
