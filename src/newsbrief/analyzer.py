@@ -1,4 +1,5 @@
 import json
+from http.client import HTTPException
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
@@ -26,7 +27,7 @@ def analyze_articles(
             "source": article.source,
             "published": article.published,
             "url": article.link,
-            "summary": article.summary[:2000],
+            "body": article.body or article.summary,
         }
         for index, article in enumerate(articles, start=1)
     ]
@@ -77,7 +78,7 @@ def analyze_articles(
         raise ValueError(
             f"AI API returned HTTP {error.code}: {detail or error.reason}"
         ) from error
-    except (URLError, json.JSONDecodeError) as error:
+    except (URLError, OSError, HTTPException, json.JSONDecodeError) as error:
         raise ValueError(f"Unable to get AI analysis: {error}") from error
 
     try:

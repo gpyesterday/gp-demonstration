@@ -1,6 +1,8 @@
 import argparse
 import csv
+import logging
 import os
+import re
 import sys
 from datetime import date
 from io import StringIO
@@ -13,6 +15,7 @@ from .report import render_report
 from .storage import clean_articles, filter_articles, load_articles, save_articles
 
 DEFAULT_CLEAN_OUTPUT = "clean/news-articles-clean.json"
+LOGGER = logging.getLogger(__name__)
 
 
 def _positive_int(value: str) -> int:
@@ -67,6 +70,28 @@ def _add_ai_options(parser: argparse.ArgumentParser, output: str) -> None:
     _add_filter_options(parser)
 
 
+def _load_dotenv(path: str | Path = ".env") -> None:
+    env_file = Path(path)
+    if not env_file.is_file():
+        return
+    for line_number, raw_line in enumerate(
+        env_file.read_text(encoding="utf-8").splitlines(), start=1
+    ):
+        line = raw_line.strip()
+        if not line or line.startswith("#"):
+            continue
+        if line.startswith("export "):
+            line = line[7:].lstrip()
+        name, separator, value = line.partition("=")
+        name = name.strip()
+        if not separator or not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", name):
+            raise ValueError(f"Invalid .env entry on line {line_number}.")
+        value = value.strip()
+        if len(value) >= 2 and value[0] == value[-1] and value[0] in {"'", '"'}:
+            value = value[1:-1]
+        os.environ.setdefault(name, value)
+
+
 def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="newsbrief",
@@ -100,6 +125,19 @@ def _build_parser() -> argparse.ArgumentParser:
 
     summarize_parser = subparsers.add_parser("summarize", help="generate an AI article summary")
     _add_ai_options(summarize_parser, "news-summary.txt")
+    summarize_selection = summarize_parser.add_mutually_exclusive_group()
+    summarize_selection.add_argument(
+        "--all", dest="selection", action="store_const", const="all",
+        help="summarize all selected articles, including already summarized ones",
+    )
+    summarize_selection.add_argument(
+        "--id", dest="article_ids", action="append", metavar="ID",
+        help="summarize the article with this ID (repeatable)",
+    )
+    summarize_selection.add_argument(
+        "--unsummarized", dest="selection", action="store_const", const="unsummarized",
+        help="summarize only articles without a saved summary (the default)",
+    )
 
     analyze_parser = subparsers.add_parser("analyze", help="generate an AI news analysis")
     _add_ai_options(analyze_parser, "news-analysis.txt")
@@ -171,12 +209,13 @@ def _export_articles(
     output.parent.mkdir(parents=True, exist_ok=True)
     if format_name == "csv":
         buffer = StringIO(newline="")
-        fields = ("title", "link", "source", "published", "summary", "categories")
+        fields = ("id", "title", "link", "source", "published", "summary", "categories")
         writer = csv.DictWriter(buffer, fieldnames=fields)
         writer.writeheader()
         for article in articles:
             writer.writerow(
                 {
+                    "id": article.id,
                     "title": article.title,
                     "link": article.link,
                     "source": article.source,
@@ -194,7 +233,7 @@ def _export_articles(
                 f" ({', '.join(article.categories)})" if article.categories else ""
             )
             lines.append(
-                f"- [{article.title}]({article.link}) — {article.source}"
+                f"- ID `{article.id}` — [{article.title}]({article.link}) — {article.source}"
                 f"{published}{categories}"
             )
             if article.summary:
@@ -240,6 +279,72 @@ def _run(args: argparse.Namespace) -> int:
         articles = _selected_articles(args)
         if not articles:
             raise ValueError("No articles match the selected filters.")
+        if args.command == "summarize":
+            if args.article_ids:
+                available = {article.id: article for article in articles}
+                missing = [
+                    article_id
+                    for article_id in args.article_ids
+                    if article_id not in available
+                ]
+                if missing:
+                    raise ValueError(f"Unknown article ID(s): {', '.join(missing)}")
+                articles = [available[article_id] for article_id in args.article_ids]
+            elif args.selection != "all":
+                articles = [article for article in articles if not article.summary.strip()]
+            if not articles:
+                print("No unsummarized articles to process.")
+                return 0
+            if not os.getenv("OPENAI_API_KEY"):
+                raise ValueError("OPENAI_API_KEY is not set; configure it in .env or the environment.")
+            if not (args.model or ""):
+                raise ValueError("Set OPENAI_MODEL in .env or provide --model.")
+
+            updated = {article.id: article for article in load_articles(args.input)}
+            succeeded = 0
+            for article in articles:
+                try:
+                    summary = analyze_articles(
+                        topic=args.topic,
+                        articles=[article],
+                        api_key=os.environ["OPENAI_API_KEY"],
+                        model=args.model or "",
+                        base_url=args.base_url,
+                        timeout=args.timeout,
+                        task="summary",
+                    )
+                except ValueError as error:
+                    LOGGER.warning(
+                        "Skipping article %s (%s): %s",
+                        article.id,
+                        article.title,
+                        error,
+                    )
+                    continue
+                updated[article.id] = Article(
+                    title=article.title,
+                    link=article.link,
+                    source=article.source,
+                    published=article.published,
+                    summary=summary,
+                    categories=article.categories,
+                    id=article.id,
+                    body=article.body,
+                )
+                succeeded += 1
+            save_articles(args.input, list(updated.values()))
+            _write_text(
+                args.output,
+                "\n\n".join(
+                    updated[article.id].summary
+                    for article in articles
+                    if updated[article.id].summary
+                )
+                + "\n",
+            )
+            print(f"Summarized {succeeded} articles; skipped {len(articles) - succeeded}.")
+            return 0
+
         result = analyze_articles(
             topic=args.topic,
             articles=articles,
@@ -295,9 +400,11 @@ def _run(args: argparse.Namespace) -> int:
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = _build_parser()
-    args = parser.parse_args(argv)
     try:
+        _load_dotenv()
+        logging.basicConfig(level=logging.WARNING, format="%(levelname)s: %(message)s")
+        parser = _build_parser()
+        args = parser.parse_args(argv)
         return _run(args)
     except (OSError, ValueError) as error:
         print(f"Error: {error}", file=sys.stderr)

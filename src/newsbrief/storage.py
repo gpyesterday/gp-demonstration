@@ -6,7 +6,7 @@ from email.utils import parsedate_to_datetime
 from pathlib import Path
 from urllib.parse import urlsplit, urlunsplit
 
-from .models import Article
+from .models import Article, stable_article_id
 
 
 def load_articles(path: str | Path) -> list[Article]:
@@ -19,7 +19,7 @@ def load_articles(path: str | Path) -> list[Article]:
         raise ValueError(f"Article file {path} must contain a JSON array.")
 
     articles = []
-    text_fields = ("title", "link", "source", "published", "summary")
+    text_fields = ("title", "link", "source", "published", "summary", "id", "body")
     for index, item in enumerate(data, start=1):
         if not isinstance(item, dict) or any(
             item.get(field) is not None and not isinstance(item.get(field), str)
@@ -31,14 +31,17 @@ def load_articles(path: str | Path) -> list[Article]:
             not isinstance(category, str) for category in categories
         ):
             raise ValueError(f"Article {index} in {path} has invalid categories.")
+        has_body = "body" in item
         articles.append(
             Article(
                 title=item.get("title") or "",
                 link=item.get("link") or "",
                 source=item.get("source") or "",
                 published=item.get("published") or "",
-                summary=item.get("summary") or "",
+                summary=(item.get("summary") or "") if has_body else "",
                 categories=tuple(categories),
+                id=item.get("id") or stable_article_id(item.get("link") or ""),
+                body=(item.get("body") or "") if has_body else item.get("summary") or "",
             )
         )
     return articles
@@ -57,6 +60,8 @@ def save_articles(path: str | Path, articles: list[Article]) -> None:
                     "published": article.published,
                     "summary": article.summary,
                     "categories": list(article.categories),
+                    "id": article.id or stable_article_id(article.link),
+                    "body": article.body,
                 }
                 for article in articles
             ],
@@ -123,6 +128,8 @@ def clean_articles(
                 for category in article.categories
                 if (value := _normalize_text(category))
             ),
+            id=article.id or stable_article_id(link),
+            body=_normalize_text(article.body),
         )
         key = _duplicate_key(link)
         if key in seen:

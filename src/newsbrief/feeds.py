@@ -101,15 +101,21 @@ def parse_feed(xml_data: bytes, feed_url: str) -> list[Article]:
         link = _article_link(entry) or _child_text(entry, "link", "id", "guid")
         if not title or not link:
             continue
-        summary = _child_text(entry, "description", "summary", "content", "encoded")
+        body = (
+            _child_text(entry, "encoded")
+            or _child_text(entry, "content")
+            or _child_text(entry, "description")
+            or _child_text(entry, "summary")
+        )
         articles.append(
             Article(
                 title=_clean_html(title),
                 link=link,
                 source=source,
                 published=_child_text(entry, "pubdate", "published", "updated", "date"),
-                summary=_clean_html(summary),
+                summary="",
                 categories=_categories(entry),
+                body=_clean_html(body),
             )
         )
     return articles
