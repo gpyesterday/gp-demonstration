@@ -25,21 +25,28 @@ export OPENAI_MODEL="your-model"
 export OPENAI_BASE_URL="https://api.example.com/v1"
 ```
 
-## Run
+## CLI workflow
 
 ```sh
-newsbrief run \
-  --topic "AI policy" \
-  --feed "https://example.com/news/rss.xml" \
-  --feed "https://example.org/feed/" \
-  --output reports/ai-policy.md
+newsbrief fetch --feed "https://example.com/news/rss.xml" --feed "https://example.org/feed/"
+newsbrief clean --category Technology --date 2026-12-22
+newsbrief summarize --topic "AI policy"
+newsbrief analyze --topic "AI policy"
+newsbrief report --topic "AI policy" --analysis news-analysis.txt
+newsbrief export --format csv --output reports/articles.csv
 ```
 
-The report includes an AI-generated Korean briefing, an ASCII chart of article
-counts by source, and links to the collected articles. Feed failures are shown
-as warnings; if every feed fails, the command exits with an error.
+The commands share JSON article files: `fetch` writes `news-articles.json` and
+`clean` writes `news-articles-clean.json` by default. `summarize` and `analyze`
+write separate AI-generated text files; `report` combines an article file with
+an analysis file into a Markdown report. `export --format` supports `json`,
+`csv`, and `markdown`. `--category` and `--date YYYY-MM-DD` filter articles;
+`--limit` caps the number processed. Input/output paths and AI settings can be
+overridden on each command.
 
-Options are also available through `python -m newsbrief.cli run --help`.
+For a single-step fetch, analysis, and report workflow, use `newsbrief run`
+with `--topic`, one or more `--feed` options, and optional `--output`.
+Run `newsbrief <command> --help` for command-specific options.
 
 ## Test
 

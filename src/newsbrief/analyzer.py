@@ -12,6 +12,7 @@ def analyze_articles(
     model: str,
     base_url: str = "https://api.openai.com/v1",
     timeout: float = 60,
+    task: str = "analysis",
 ) -> str:
     if not api_key:
         raise ValueError("OPENAI_API_KEY is not set.")
@@ -29,18 +30,25 @@ def analyze_articles(
         }
         for index, article in enumerate(articles, start=1)
     ]
+    instruction = (
+        "제공된 기사만 근거로 한국어 핵심 요약을 작성하세요. 주요 사실과 흐름을 "
+        "간결하게 정리하고 각 항목의 근거를 [기사 번호]로 표시하세요. "
+        "기사에 없는 사실은 추측하지 마세요."
+        if task == "summary"
+        else (
+            "당신은 뉴스 분석가입니다. 제공된 기사만 근거로 한국어로 "
+            "요약·분석하세요. 핵심 흐름, 주요 관점, 서로 다른 보도, "
+            "유의할 불확실성을 정리하고 각 주장의 근거를 [기사 번호]로 "
+            "표시하세요. 자료에 없는 사실은 추측하지 마세요."
+        )
+    )
     payload = {
         "model": model,
         "temperature": 0.2,
         "messages": [
             {
                 "role": "system",
-                "content": (
-                    "당신은 뉴스 분석가입니다. 제공된 기사만 근거로 한국어로 "
-                    "요약·분석하세요. 핵심 흐름, 주요 관점, 서로 다른 보도, "
-                    "유의할 불확실성을 정리하고 각 주장의 근거를 [기사 번호]로 "
-                    "표시하세요. 자료에 없는 사실은 추측하지 마세요."
-                ),
+                "content": instruction,
             },
             {
                 "role": "user",

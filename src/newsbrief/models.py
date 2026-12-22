@@ -8,3 +8,4 @@ class Article:
     source: str
     published: str
     summary: str
+    categories: tuple[str, ...] = ()

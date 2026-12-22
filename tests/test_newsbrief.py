@@ -1,10 +1,16 @@
+import csv
+import json
+import tempfile
 import unittest
+from pathlib import Path
 from unittest.mock import patch
 
 from newsbrief.analyzer import analyze_articles
+from newsbrief.cli import _build_parser, main
 from newsbrief.feeds import parse_feed
 from newsbrief.models import Article
 from newsbrief.report import render_report
+from newsbrief.storage import filter_articles, load_articles, save_articles
 
 
 class ParseFeedTests(unittest.TestCase):
@@ -17,6 +23,7 @@ class ParseFeedTests(unittest.TestCase):
             <link href="https://example.test/story" rel="alternate"/>
             <published>2026-12-22T09:00:00Z</published>
             <summary>&lt;p&gt;First &lt;b&gt;story&lt;/b&gt;&lt;/p&gt;</summary>
+            <category term="Technology"/>
           </entry>
         </feed>"""
 
@@ -27,6 +34,7 @@ class ParseFeedTests(unittest.TestCase):
         self.assertEqual(articles[0].title, "Update & analysis")
         self.assertEqual(articles[0].summary, "First story")
         self.assertEqual(articles[0].link, "https://example.test/story")
+        self.assertEqual(articles[0].categories, ("Technology",))
 
     def test_missing_feed_title_uses_host_instead_of_article_title(self) -> None:
         data = b"""<rss><channel><item>
@@ -68,6 +76,109 @@ class AnalyzerTests(unittest.TestCase):
         self.assertEqual(result, "Briefing")
         self.assertEqual(request.full_url, "https://api.openai.com/v1/chat/completions")
         self.assertIn(b"climate", request.data)
+
+    @patch("newsbrief.analyzer.urlopen")
+    def test_summary_uses_summary_specific_instruction(self, urlopen_mock) -> None:
+        response = unittest.mock.MagicMock()
+        response.__enter__.return_value.read.return_value = (
+            b'{"choices":[{"message":{"content":"Summary"}}]}'
+        )
+        urlopen_mock.return_value = response
+        article = Article("Headline", "https://example.test/a", "Example", "", "")
+
+        analyze_articles("climate", [article], "secret", "test-model", task="summary")
+
+        payload = json.loads(urlopen_mock.call_args.args[0].data)
+        self.assertIn("핵심 요약", payload["messages"][0]["content"])
+
+
+class CliTests(unittest.TestCase):
+    def test_parser_exposes_pipeline_subcommands(self) -> None:
+        parser = _build_parser()
+        for command in ("fetch", "clean", "summarize", "analyze", "report", "export"):
+            with self.subTest(command=command):
+                args = parser.parse_args(
+                    [command, "--feed", "https://example.test/feed"]
+                    if command == "fetch"
+                    else (
+                        [command, "--topic", "climate"]
+                        if command in {"summarize", "analyze"}
+                        else (
+                            [command, "--topic", "climate"]
+                            if command == "report"
+                            else [command]
+                        )
+                    )
+                )
+                self.assertEqual(args.command, command)
+
+    def test_clean_and_export_filter_saved_articles(self) -> None:
+        article = Article(
+            "Climate update",
+            "https://example.test/story",
+            "Example",
+            "Mon, 22 Dec 2026 09:00:00 GMT",
+            "A short update",
+            ("Climate",),
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / "articles.json"
+            cleaned = root / "cleaned.json"
+            csv_output = root / "export.csv"
+            save_articles(source, [article, article])
+
+            self.assertEqual(
+                main(["clean", "--input", str(source), "--output", str(cleaned)]),
+                0,
+            )
+            self.assertEqual(len(load_articles(cleaned)), 1)
+            self.assertEqual(
+                main(
+                    [
+                        "export",
+                        "--input",
+                        str(cleaned),
+                        "--output",
+                        str(csv_output),
+                        "--format",
+                        "csv",
+                        "--category",
+                        "climate",
+                        "--date",
+                        "2026-12-22",
+                    ]
+                ),
+                0,
+            )
+            with csv_output.open(encoding="utf-8", newline="") as file:
+                exported = list(csv.DictReader(file))
+            self.assertEqual(exported[0]["title"], "Climate update")
+            self.assertEqual(exported[0]["categories"], "Climate")
+
+    def test_article_json_without_categories_remains_compatible(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "legacy.json"
+            path.write_text(
+                json.dumps(
+                    [
+                        {
+                            "title": "Headline",
+                            "link": "https://example.test/",
+                            "source": "Example",
+                            "published": "2026-12-22T09:00:00Z",
+                            "summary": "",
+                        }
+                    ]
+                ),
+                encoding="utf-8",
+            )
+            articles = load_articles(path)
+        self.assertEqual(articles[0].categories, ())
+        self.assertEqual(
+            len(filter_articles(articles, date="2026-12-22")),
+            1,
+        )
 
 
 if __name__ == "__main__":

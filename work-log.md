@@ -31,3 +31,16 @@
 - `PYTHONPATH=src python3 -m newsbrief.cli run --help`: CLI 도움말 확인.
 - 임시 경로에 패키지를 빌드·설치한 뒤 `newsbrief run --help` 실행 확인.
 - `git diff --check`: 통과.
+
+### 요청
+- `argparse` 기반 서브커맨드 CLI를 구현하고 `fetch`, `clean`, `summarize`, `analyze`, `report`, `export`를 지원한다.
+
+### 수행 내용
+- JSON 기사 파일을 공통 산출물로 사용하는 여섯 서브커맨드와 기존 `run` 단축 명령을 추가했다.
+- 카테고리·날짜·개수 필터, 요약/분석 분리, JSON·CSV·Markdown 내보내기를 지원한다.
+- RSS/Atom 카테고리 저장, 기존 카테고리 필드 없는 JSON 호환, CLI 사용법 문서를 추가했다.
+
+### 검증
+- `PYTHONPATH=src python3 -m unittest discover -s tests -v`: 8개 테스트 통과.
+- `PYTHONPATH=src python3 -m newsbrief.cli --help` 및 `export --help`: 서브커맨드와 옵션 확인.
+- `git diff --check`: 통과.

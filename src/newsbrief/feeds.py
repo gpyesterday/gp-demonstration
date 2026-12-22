@@ -48,6 +48,19 @@ def _article_link(element: ET.Element) -> str:
     return ""
 
 
+def _categories(element: ET.Element) -> tuple[str, ...]:
+    categories = []
+    for child in element:
+        if _local_name(child.tag) != "category":
+            continue
+        category = child.attrib.get("term", "").strip()
+        if not category:
+            category = "".join(child.itertext()).strip()
+        if category and category not in categories:
+            categories.append(category)
+    return tuple(categories)
+
+
 def parse_feed(xml_data: bytes, feed_url: str) -> list[Article]:
     """Parse RSS 2.0 or Atom XML into normalized articles."""
     root = ET.fromstring(xml_data)
@@ -75,6 +88,7 @@ def parse_feed(xml_data: bytes, feed_url: str) -> list[Article]:
                 source=source,
                 published=_child_text(entry, "pubdate", "published", "updated", "date"),
                 summary=_clean_html(summary),
+                categories=_categories(entry),
             )
         )
     return articles
