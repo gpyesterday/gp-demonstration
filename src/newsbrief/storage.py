@@ -4,7 +4,7 @@ import json
 from datetime import date, datetime, timezone
 from email.utils import parsedate_to_datetime
 from pathlib import Path
-from urllib.parse import urldefrag
+from urllib.parse import urlsplit, urlunsplit
 
 from .models import Article
 
@@ -19,24 +19,25 @@ def load_articles(path: str | Path) -> list[Article]:
         raise ValueError(f"Article file {path} must contain a JSON array.")
 
     articles = []
-    required_fields = ("title", "link", "source", "published", "summary")
+    text_fields = ("title", "link", "source", "published", "summary")
     for index, item in enumerate(data, start=1):
         if not isinstance(item, dict) or any(
-            not isinstance(item.get(field), str) for field in required_fields
+            item.get(field) is not None and not isinstance(item.get(field), str)
+            for field in text_fields
         ):
-            raise ValueError(f"Article {index} in {path} has invalid or missing fields.")
-        categories = item.get("categories", [])
+            raise ValueError(f"Article {index} in {path} has invalid fields.")
+        categories = item.get("categories") or []
         if not isinstance(categories, list) or any(
             not isinstance(category, str) for category in categories
         ):
             raise ValueError(f"Article {index} in {path} has invalid categories.")
         articles.append(
             Article(
-                title=item["title"],
-                link=item["link"],
-                source=item["source"],
-                published=item["published"],
-                summary=item["summary"],
+                title=item.get("title") or "",
+                link=item.get("link") or "",
+                source=item.get("source") or "",
+                published=item.get("published") or "",
+                summary=item.get("summary") or "",
                 categories=tuple(categories),
             )
         )
@@ -97,16 +98,82 @@ def save_raw_feed(
     return output
 
 
-def clean_articles(articles: list[Article]) -> list[Article]:
-    cleaned = []
-    seen: set[str] = set()
+def clean_articles(
+    articles: list[Article], duplicate_policy: str = "skip"
+) -> list[Article]:
+    if duplicate_policy not in {"skip", "upsert"}:
+        raise ValueError("Duplicate policy must be 'skip' or 'upsert'.")
+
+    cleaned: list[Article] = []
+    seen: dict[str, int] = {}
     for article in articles:
-        key = urldefrag(article.link)[0].rstrip("/") or article.title.casefold()
-        if key in seen:
+        title = _normalize_text(article.title)
+        link = article.link.strip()
+        published = _normalize_date(article.published)
+        if not title or not published or not _is_valid_url(link):
             continue
-        seen.add(key)
-        cleaned.append(article)
+        normalized = Article(
+            title=title,
+            link=link,
+            source=_normalize_text(article.source),
+            published=published,
+            summary=_normalize_text(article.summary),
+            categories=tuple(
+                value
+                for category in article.categories
+                if (value := _normalize_text(category))
+            ),
+        )
+        key = _duplicate_key(link)
+        if key in seen:
+            if duplicate_policy == "upsert":
+                cleaned[seen[key]] = normalized
+            continue
+        seen[key] = len(cleaned)
+        cleaned.append(normalized)
     return cleaned
+
+
+def _normalize_text(value: str) -> str:
+    return " ".join(value.split())
+
+
+def _normalize_date(value: str) -> str:
+    value = value.strip()
+    if not value:
+        return ""
+    try:
+        try:
+            parsed_date = date.fromisoformat(value)
+        except ValueError:
+            parsed_datetime = datetime.fromisoformat(value.replace("Z", "+00:00"))
+            parsed_date = parsed_datetime.date()
+        return parsed_date.isoformat()
+    except ValueError:
+        try:
+            parsed_datetime = parsedate_to_datetime(value)
+        except (TypeError, ValueError):
+            return ""
+        return parsed_datetime.date().isoformat() if parsed_datetime else ""
+
+
+def _is_valid_url(value: str) -> bool:
+    if not value or any(character.isspace() for character in value):
+        return False
+    try:
+        parsed = urlsplit(value)
+        if parsed.scheme.lower() not in {"http", "https"} or not parsed.hostname:
+            return False
+        port = parsed.port
+        return port is None or 0 <= port <= 65535
+    except ValueError:
+        return False
+
+
+def _duplicate_key(value: str) -> str:
+    parsed = urlsplit(value)
+    path = parsed.path.rstrip("/")
+    return urlunsplit((parsed.scheme.lower(), parsed.netloc.lower(), path, parsed.query, ""))
 
 
 def filter_articles(

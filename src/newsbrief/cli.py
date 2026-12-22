@@ -12,6 +12,8 @@ from .models import Article
 from .report import render_report
 from .storage import clean_articles, filter_articles, load_articles, save_articles
 
+DEFAULT_CLEAN_OUTPUT = "clean/news-articles-clean.json"
+
 
 def _positive_int(value: str) -> int:
     try:
@@ -50,7 +52,7 @@ def _add_filter_options(parser: argparse.ArgumentParser) -> None:
 
 
 def _add_ai_options(parser: argparse.ArgumentParser, output: str) -> None:
-    parser.add_argument("--input", default="news-articles-clean.json", help="article JSON file")
+    parser.add_argument("--input", default=DEFAULT_CLEAN_OUTPUT, help="article JSON file")
     parser.add_argument("--output", default=output, help="text output path")
     parser.add_argument("--topic", required=True, help="topic of interest")
     parser.add_argument("--model", default=os.getenv("OPENAI_MODEL"))
@@ -83,9 +85,17 @@ def _build_parser() -> argparse.ArgumentParser:
     fetch_parser.add_argument("--limit", type=_positive_int, default=20)
     fetch_parser.add_argument("--timeout", type=_positive_float, default=15)
 
-    clean_parser = subparsers.add_parser("clean", help="deduplicate and filter an article JSON file")
+    clean_parser = subparsers.add_parser(
+        "clean", help="validate, normalize, deduplicate, and filter an article JSON file"
+    )
     clean_parser.add_argument("--input", default="news-articles.json", help="article JSON file")
-    clean_parser.add_argument("--output", default="news-articles-clean.json", help="cleaned JSON path")
+    clean_parser.add_argument("--output", default=DEFAULT_CLEAN_OUTPUT, help="cleaned JSON path")
+    clean_parser.add_argument(
+        "--duplicate-policy",
+        choices=("skip", "upsert"),
+        default="skip",
+        help="keep the first duplicate URL (skip) or replace it with the latest (upsert)",
+    )
     _add_filter_options(clean_parser)
 
     summarize_parser = subparsers.add_parser("summarize", help="generate an AI article summary")
@@ -96,7 +106,7 @@ def _build_parser() -> argparse.ArgumentParser:
 
     report_parser = subparsers.add_parser("report", help="render a Markdown report from saved files")
     report_parser.add_argument(
-        "--input", default="news-articles-clean.json", help="article JSON file"
+        "--input", default=DEFAULT_CLEAN_OUTPUT, help="article JSON file"
     )
     report_parser.add_argument("--analysis", default="news-analysis.txt", help="analysis text file")
     report_parser.add_argument("--topic", required=True, help="report topic")
@@ -105,7 +115,7 @@ def _build_parser() -> argparse.ArgumentParser:
 
     export_parser = subparsers.add_parser("export", help="export articles as JSON, CSV, or Markdown")
     export_parser.add_argument(
-        "--input", default="news-articles-clean.json", help="article JSON file"
+        "--input", default=DEFAULT_CLEAN_OUTPUT, help="article JSON file"
     )
     export_parser.add_argument("--output", default="news-export.json", help="export path")
     export_parser.add_argument(
@@ -215,7 +225,8 @@ def _run(args: argparse.Namespace) -> int:
                 load_articles(args.input),
                 category=args.category,
                 date=args.date,
-            )
+            ),
+            duplicate_policy=args.duplicate_policy,
         )
         if args.limit is not None:
             articles = articles[: args.limit]

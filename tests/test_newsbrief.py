@@ -12,7 +12,7 @@ from newsbrief.cli import _build_parser, main
 from newsbrief.feeds import DEFAULT_FEEDS, collect_articles, fetch_feed, parse_feed
 from newsbrief.models import Article
 from newsbrief.report import render_report
-from newsbrief.storage import filter_articles, load_articles, save_articles
+from newsbrief.storage import clean_articles, filter_articles, load_articles, save_articles
 
 
 class ParseFeedTests(unittest.TestCase):
@@ -148,6 +148,12 @@ class CliTests(unittest.TestCase):
         )
         self.assertEqual(args.raw_dir, "raw")
 
+    def test_clean_defaults_to_separate_store_and_skip_duplicates(self) -> None:
+        args = _build_parser().parse_args(["clean"])
+
+        self.assertEqual(args.output, "clean/news-articles-clean.json")
+        self.assertEqual(args.duplicate_policy, "skip")
+
     def test_parser_exposes_pipeline_subcommands(self) -> None:
         parser = _build_parser()
         for command in ("fetch", "clean", "summarize", "analyze", "report", "export"):
@@ -166,6 +172,98 @@ class CliTests(unittest.TestCase):
                     )
                 )
                 self.assertEqual(args.command, command)
+
+    def test_clean_normalizes_required_and_optional_fields(self) -> None:
+        articles = [
+            Article(
+                "  Headline \n with   spaces ",
+                " https://example.test/story#section ",
+                " Example \n News ",
+                "Mon, 22 Dec 2026 09:00:00 GMT",
+                " Summary\n with   spaces ",
+                ("  Climate  ", "   "),
+            ),
+            Article("", "https://example.test/missing-title", "Example", "2026-12-22", ""),
+            Article("Missing date", "https://example.test/missing-date", "Example", "", ""),
+            Article("Bad link", "not a URL", "Example", "2026-12-22", ""),
+            Article("Bad date", "https://example.test/bad-date", "Example", "not a date", ""),
+        ]
+
+        cleaned = clean_articles(articles)
+
+        self.assertEqual(
+            cleaned,
+            [
+                Article(
+                    "Headline with spaces",
+                    "https://example.test/story#section",
+                    "Example News",
+                    "2026-12-22",
+                    "Summary with spaces",
+                    ("Climate",),
+                )
+            ],
+        )
+
+    def test_clean_duplicate_policy_can_upsert_latest_article(self) -> None:
+        original = Article(
+            "First title", "https://example.test/story", "Example", "2026-12-21", "First"
+        )
+        updated = Article(
+            "Updated title",
+            "https://EXAMPLE.test/story/#section",
+            "Example",
+            "2026-12-22",
+            "Updated",
+        )
+
+        skipped = clean_articles([original, updated])
+        upserted = clean_articles([original, updated], duplicate_policy="upsert")
+
+        self.assertEqual(skipped[0].title, "First title")
+        self.assertEqual(len(upserted), 1)
+        self.assertEqual(upserted[0].title, "Updated title")
+        self.assertEqual(upserted[0].published, "2026-12-22")
+
+    def test_clean_command_handles_missing_json_fields(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / "raw.json"
+            output = root / "clean" / "articles.json"
+            source.write_text(
+                json.dumps(
+                    [
+                        {
+                            "title": "  Valid headline ",
+                            "link": "https://example.test/story",
+                            "published": "2026-12-22T09:00:00Z",
+                        },
+                        {
+                            "title": None,
+                            "link": "https://example.test/missing-title",
+                            "published": "2026-12-22",
+                        },
+                    ]
+                ),
+                encoding="utf-8",
+            )
+
+            result = main(["clean", "--input", str(source), "--output", str(output)])
+
+            self.assertEqual(result, 0)
+            cleaned = load_articles(output)
+        self.assertEqual(
+            cleaned,
+            [
+                Article(
+                    "Valid headline",
+                    "https://example.test/story",
+                    "",
+                    "2026-12-22",
+                    "",
+                )
+            ],
+        )
 
     def test_clean_and_export_filter_saved_articles(self) -> None:
         article = Article(

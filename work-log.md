@@ -59,3 +59,15 @@
 - `PYTHONPATH=src python3 -m unittest discover -s tests -v`: 11개 테스트 통과.
 - `PYTHONPATH=src python3 -m newsbrief.cli fetch --help`: `--raw-dir`, `--timeout` 확인.
 - `git diff --check`: 통과.
+
+### 요청
+- 필수 필드 검증, 텍스트·날짜 정규화, 결측값 처리, 중복 skip/upsert 정책을 적용하고 정제 결과를 별도 저장한다.
+
+### 수행 내용
+- 제목, 파싱 가능한 날짜, 절대 HTTP(S) 원문 URL이 없는 기사를 정제 과정에서 제외한다.
+- 텍스트 공백을 정리하고 날짜를 `YYYY-MM-DD`로 통일했으며, 누락된 선택 텍스트 필드는 빈 문자열로 처리한다.
+- `clean` 명령에 `--duplicate-policy skip|upsert`를 추가했다. 기본 `skip`은 첫 URL을 유지하고 `upsert`는 마지막 기사를 유지한다.
+- 정제 결과 기본 경로를 `clean/news-articles-clean.json`으로 분리하고 후속 명령도 해당 파일을 기본 입력으로 사용하도록 했다.
+
+### 검증
+- 정제 규칙, 잘못된 필수값 제외, 중복 정책을 검증하는 단위 테스트를 추가했다.
