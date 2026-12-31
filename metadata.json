@@ -1,0 +1,5 @@
+{
+  "name": "gp-demonstration",
+  "description": "Web port of gpyesterday/gp-demonstration displaying the original README environment notes and a live Node.js runtime verification endpoint.",
+  "requestFramePermissions": []
+}
